@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CAC Good Works Assembly — Attendance Dashboard</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
+<style>
+  :root{
+    --ink:#12241f;
+    --paper:#f6f3ea;
+    --deep:#0f3b34;
+    --deep2:#163f37;
+    --gold:#c99a3c;
+    --good:#2f7a4f;
+    --warn:#c98a2e;
+    --bad:#a63c3c;
+    --line:rgba(15,59,52,0.12);
+    --card:#ffffff;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0;
+    font-family:'Helvetica Neue',Arial,sans-serif;
+    background:var(--paper);
+    color:var(--ink);
+  }
+  header{
+    background:linear-gradient(160deg,var(--deep2),var(--deep));
+    color:#fff;
+    padding:32px 24px 26px;
+  }
+  .eyebrow{
+    letter-spacing:.18em;text-transform:uppercase;font-size:11px;color:var(--gold);margin-bottom:6px;
+  }
+  h1{margin:0;font-family:Georgia,serif;font-weight:400;font-size:clamp(24px,4vw,34px);}
+  .sub{color:rgba(246,243,234,0.65);font-size:13px;margin-top:6px;}
+  main{max-width:1180px;margin:0 auto;padding:22px 20px 60px;}
+
+  .stat-grid{
+    display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;margin-bottom:24px;
+  }
+  .stat-card{
+    background:var(--card);border-radius:14px;padding:16px 18px;border:1px solid var(--line);
+  }
+  .stat-card .label{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:#6b7a75;margin-bottom:6px;}
+  .stat-card .value{font-family:Georgia,serif;font-size:28px;color:var(--deep);}
+  .stat-card .value.good{color:var(--good);}
+  .stat-card .value.warn{color:var(--warn);}
+  .stat-card .value.bad{color:var(--bad);}
+
+  .panel{
+    background:var(--card);border-radius:16px;padding:20px 22px;border:1px solid var(--line);margin-bottom:20px;
+  }
+  .panel h2{
+    margin:0 0 4px;font-family:Georgia,serif;font-weight:400;font-size:18px;color:var(--deep);
+  }
+  .panel .desc{font-size:12px;color:#7a8781;margin-bottom:16px;}
+  .grid-2{display:grid;grid-template-columns:1.3fr 1fr;gap:20px;}
+  @media (max-width:860px){.grid-2{grid-template-columns:1fr;}}
+
+  table{width:100%;border-collapse:collapse;font-size:13px;}
+  th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#7a8781;padding:6px 8px;border-bottom:1px solid var(--line);}
+  td{padding:8px;border-bottom:1px solid var(--line);}
+  tr:last-child td{border-bottom:none;}
+  .rank{color:var(--gold);font-weight:bold;width:24px;}
+  .badge{display:inline-block;padding:2px 8px;border-radius:20px;font-size:11px;font-weight:bold;}
+  .badge.ok{background:rgba(47,122,79,0.15);color:var(--good);}
+  .badge.warn{background:rgba(166,60,60,0.15);color:var(--bad);}
+
+  .heatmap{display:flex;flex-direction:column;gap:4px;}
+  .heat-row{display:grid;grid-template-columns:60px repeat(7,1fr);gap:4px;align-items:center;}
+  .heat-row .wk-label{font-size:10px;color:#7a8781;}
+  .heat-cell{aspect-ratio:1;border-radius:4px;background:var(--line);}
+  .heat-legend{display:flex;gap:4px;justify-content:flex-end;align-items:center;font-size:10px;color:#7a8781;margin-top:8px;}
+  .heat-legend .heat-cell{width:12px;height:12px;aspect-ratio:unset;}
+
+  #loading, #error{padding:60px 20px;text-align:center;color:#7a8781;}
+  #error{color:var(--bad);display:none;}
+  #keyGate{
+    max-width:340px;margin:80px auto;background:var(--card);border-radius:14px;padding:28px;
+    border:1px solid var(--line);text-align:center;
+  }
+  #keyGate input{
+    width:100%;padding:10px 12px;border-radius:8px;border:1px solid var(--line);margin:14px 0;font-size:14px;
+  }
+  #keyGate button{
+    background:var(--deep);color:#fff;border:none;padding:10px 20px;border-radius:8px;cursor:pointer;font-size:14px;
+  }
+  #dashboardContent{display:none;}
+</style>
+</head>
+<body>
+
+<div id="keyGate">
+  <div class="eyebrow" style="color:var(--gold)">CAC Good Works Assembly</div>
+  <h1 style="font-size:20px;">Dashboard Access</h1>
+  <p style="font-size:13px;color:#7a8781;">Enter the dashboard access key from your Settings tab (DASHBOARD_ACCESS_KEY).</p>
+  <input type="password" id="keyInput" placeholder="Access key">
+  <br>
+  <button onclick="loadDashboard()">View Dashboard</button>
+  <p id="keyError" style="color:var(--bad);font-size:12px;display:none;">Incorrect key or connection problem — try again.</p>
+</div>
+
+<div id="dashboardContent">
+  <header>
+    <div class="eyebrow">CAC Good Works Assembly</div>
+    <h1>Attendance Dashboard</h1>
+    <div class="sub" id="lastUpdated">Loading…</div>
+  </header>
+
+  <main>
+    <div id="loading">Loading dashboard data…</div>
+    <div id="error"></div>
+    <div id="content" style="display:none;">
+
+      <div class="stat-grid" id="statGrid"></div>
+
+      <div class="grid-2">
+        <div class="panel">
+          <h2>Weekly Attendance Trend</h2>
+          <div class="desc">Unique members checked in, last 8 weeks</div>
+          <canvas id="trendChart" height="200"></canvas>
+        </div>
+        <div class="panel">
+          <h2>Leaderboard</h2>
+          <div class="desc">Longest current streaks</div>
+          <table id="leaderboardTable"><tbody></tbody></table>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="panel">
+          <h2>Department Breakdown</h2>
+          <div class="desc">Active in the last 30 days</div>
+          <canvas id="deptChart" height="220"></canvas>
+        </div>
+        <div class="panel">
+          <h2>Attendance Heat Map</h2>
+          <div class="desc">Check-ins by day, last 12 weeks</div>
+          <div class="heatmap" id="heatMap"></div>
+          <div class="heat-legend">
+            <span>Less</span>
+            <div class="heat-cell" style="background:rgba(15,59,52,0.08)"></div>
+            <div class="heat-cell" style="background:rgba(15,59,52,0.3)"></div>
+            <div class="heat-cell" style="background:rgba(15,59,52,0.6)"></div>
+            <div class="heat-cell" style="background:rgba(15,59,52,0.9)"></div>
+            <span>More</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="panel">
+          <h2>Units at a Glance</h2>
+          <div class="desc">Member headcount per unit</div>
+          <table id="unitsTable"><tbody></tbody></table>
+        </div>
+        <div class="panel">
+          <h2>Leader Coverage</h2>
+          <div class="desc">Departments with no matching Leader on file — Stage 3 absentee alerts for these have nowhere to go</div>
+          <table id="leaderCoverageTable"><tbody></tbody></table>
+        </div>
+      </div>
+
+    </div>
+  </main>
+</div>
+
+<script>
+/* =====================================================================
+   CONFIGURATION — set this to your deployed Apps Script Web App URL
+   (the same /exec URL used for the QR check-in page and Telegram bot).
+   ===================================================================== */
+const WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbwnYE4mGKBnW-nGDXV4VBKJsDW5qGZP-ceJF4JMtiCwCsZsWDilejBItk6HvgqMWOyl/exec';
+
+let accessKey = '';
+
+function loadDashboard() {
+  accessKey = document.getElementById('keyInput').value.trim();
+  if (!accessKey) return;
+
+  document.getElementById('keyGate').style.display = 'none';
+  document.getElementById('dashboardContent').style.display = 'block';
+  fetchData();
+}
+
+async function fetchData() {
+  try {
+    const url = `${WEB_APP_URL}?type=dashboard&key=${encodeURIComponent(accessKey)}`;
+    const res = await fetch(url);
+    const data = await res.json();
+
+    if (data.error) {
+      showKeyError();
+      return;
+    }
+
+    render(data);
+  } catch (e) {
+    document.getElementById('loading').style.display = 'none';
+    document.getElementById('error').style.display = 'block';
+    document.getElementById('error').textContent = 'Could not reach the dashboard server. Check the Web App URL and your connection.';
+  }
+}
+
+function showKeyError() {
+  document.getElementById('dashboardContent').style.display = 'none';
+  document.getElementById('keyGate').style.display = 'block';
+  document.getElementById('keyError').style.display = 'block';
+}
+
+function render(data) {
+  document.getElementById('loading').style.display = 'none';
+  document.getElementById('content').style.display = 'block';
+  document.getElementById('lastUpdated').textContent =
+    'Updated ' + new Date(data.generatedAt).toLocaleString();
+
+  renderStats(data.snapshot);
+  renderTrend(data.weeklyTrend);
+  renderLeaderboard(data.leaderboard);
+  renderDeptChart(data.departmentBreakdown);
+  renderHeatMap(data.heatMap);
+  renderUnits(data.unitsBreakdown);
+  renderLeaderCoverage(data.leaderCoverage);
+}
+
+function statCard(label, value, cls) {
+  return `<div class="stat-card"><div class="label">${label}</div><div class="value ${cls||''}">${value}</div></div>`;
+}
+
+function renderStats(s) {
+  const grid = document.getElementById('statGrid');
+  grid.innerHTML =
+    statCard('Present Today', s.present, 'good') +
+    statCard('Absent Today', s.absent, 'bad') +
+    statCard('Late', s.late, 'warn') +
+    statCard('On Time', s.onTime, 'good') +
+    statCard('Attendance Rate', s.attendanceRate + '%') +
+    statCard('Visitors Today', s.visitors) +
+    statCard('First Timers Today', s.firstTimers) +
+    statCard('Workers Present', s.workersPresent + ' / ' + s.totalWorkers);
+}
+
+function renderTrend(weeks) {
+  new Chart(document.getElementById('trendChart'), {
+    type: 'line',
+    data: {
+      labels: weeks.map(w => w.weekLabel),
+      datasets: [{
+        label: 'Unique Attendees',
+        data: weeks.map(w => w.uniqueAttendees),
+        borderColor: '#0f3b34',
+        backgroundColor: 'rgba(15,59,52,0.08)',
+        fill: true,
+        tension: 0.3
+      }, {
+        label: 'Late Arrivals',
+        data: weeks.map(w => w.late),
+        borderColor: '#c99a3c',
+        backgroundColor: 'transparent',
+        tension: 0.3
+      }]
+    },
+    options: { responsive: true, plugins: { legend: { position: 'bottom' } } }
+  });
+}
+
+function renderLeaderboard(list) {
+  const tbody = document.querySelector('#leaderboardTable tbody');
+  if (!list.length) {
+    tbody.innerHTML = '<tr><td>No attendance data yet.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = list.map((m, i) =>
+    `<tr><td class="rank">${i+1}</td><td>${m.name}<br><span style="color:#7a8781;font-size:11px;">${m.department}</span></td><td style="text-align:right;">${m.streak} streak</td></tr>`
+  ).join('');
+}
+
+function renderDeptChart(depts) {
+  new Chart(document.getElementById('deptChart'), {
+    type: 'bar',
+    data: {
+      labels: depts.map(d => d.department),
+      datasets: [{
+        label: 'Attendance Rate %',
+        data: depts.map(d => d.attendanceRate),
+        backgroundColor: '#0f3b34'
+      }]
+    },
+    options: { responsive: true, plugins: { legend: { display: false } }, scales: { y: { max: 100 } } }
+  });
+}
+
+function renderHeatMap(grid) {
+  const container = document.getElementById('heatMap');
+  const max = Math.max(1, ...grid.flatMap(w => w.counts));
+  container.innerHTML = grid.map(week => {
+    const cells = week.counts.map(c => {
+      const intensity = c / max;
+      const alpha = c === 0 ? 0.08 : 0.15 + intensity * 0.75;
+      return `<div class="heat-cell" style="background:rgba(15,59,52,${alpha})" title="${c} check-ins"></div>`;
+    }).join('');
+    return `<div class="heat-row"><span class="wk-label">${week.weekLabel}</span>${cells}</div>`;
+  }).join('');
+}
+
+function renderUnits(units) {
+  const tbody = document.querySelector('#unitsTable tbody');
+  if (!units.length) {
+    tbody.innerHTML = '<tr><td>No unit registrations yet.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = units.map(u =>
+    `<tr><td>${u.unit}<br><span style="color:#7a8781;font-size:11px;">${u.department}</span></td><td style="text-align:right;font-weight:bold;">${u.memberCount}</td></tr>`
+  ).join('');
+}
+
+function renderLeaderCoverage(depts) {
+  const tbody = document.querySelector('#leaderCoverageTable tbody');
+  if (!depts.length) {
+    tbody.innerHTML = '<tr><td>No departments on file yet.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = depts.map(d => {
+    const badge = d.hasLeader
+      ? '<span class="badge ok">Covered</span>'
+      : '<span class="badge warn">No Leader</span>';
+    return `<tr><td>${d.department}<br><span style="color:#7a8781;font-size:11px;">${d.memberCount} members</span></td><td style="text-align:right;">${badge}</td></tr>`;
+  }).join('');
+}
+</script>
+</body>
+</html>
