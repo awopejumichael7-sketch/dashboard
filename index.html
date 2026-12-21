@@ -87,6 +87,20 @@
   #keyGate button{
     background:var(--deep);color:#fff;border:none;padding:10px 20px;border-radius:8px;cursor:pointer;font-size:14px;
   }
+
+  .an-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 16px;}
+  .an-tab{background:#fff;border:1px solid var(--line);color:var(--deep);padding:8px 16px;border-radius:20px;cursor:pointer;font-size:13px;}
+  .an-tab.active{background:var(--deep);color:#fff;border-color:var(--deep);}
+  .an-section{margin-bottom:26px;}
+  .an-section h3{margin:0 0 2px;font-family:Georgia,serif;font-weight:400;font-size:16px;color:var(--deep);}
+  .an-note{font-size:12px;color:#7a8781;margin-bottom:8px;}
+  .an-scroll{overflow-x:auto;border:1px solid var(--line);border-radius:10px;}
+  .an-scroll table{font-size:12px;min-width:max-content;}
+  .an-scroll th{background:var(--deep);color:#fff;white-space:nowrap;border-bottom:none;}
+  .an-scroll td{white-space:nowrap;}
+  .an-scroll td.mark-p{background:rgba(47,122,79,0.15);color:var(--good);text-align:center;}
+  .an-scroll td.mark-a{background:rgba(166,60,60,0.15);color:var(--bad);text-align:center;}
+  .an-search{width:100%;max-width:320px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:13px;margin-bottom:8px;}
   #dashboardContent{display:none;}
 </style>
 </head>
@@ -163,6 +177,17 @@
         </div>
       </div>
 
+      <div class="panel">
+        <h2>Attendance &amp; Follow-Up Analysis</h2>
+        <div class="desc">Weekly absentees, meetings and follow-up results — weeks and meetings side by side</div>
+        <div class="an-tabs">
+          <button class="an-tab active" data-tab="weekly" onclick="showAnalysisTab('weekly')">Weekly Absentees</button>
+          <button class="an-tab" data-tab="meetings" onclick="showAnalysisTab('meetings')">Meeting Attendance</button>
+          <button class="an-tab" data-tab="results" onclick="showAnalysisTab('results')">Follow-Up Results</button>
+        </div>
+        <div id="analysisBody"></div>
+      </div>
+
     </div>
   </main>
 </div>
@@ -172,7 +197,7 @@
    CONFIGURATION — set this to your deployed Apps Script Web App URL
    (the same /exec URL used for the QR check-in page and Telegram bot).
    ===================================================================== */
-const WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbwnYE4mGKBnW-nGDXV4VBKJsDW5qGZP-ceJF4JMtiCwCsZsWDilejBItk6HvgqMWOyl/exec';
+const WEB_APP_URL = 'PASTE_YOUR_APPS_SCRIPT_WEB_APP_URL_HERE';
 
 let accessKey = '';
 
@@ -223,6 +248,7 @@ function render(data) {
   renderHeatMap(data.heatMap);
   renderUnits(data.unitsBreakdown);
   renderLeaderCoverage(data.leaderCoverage);
+  renderAnalysis(data.analysis);
 }
 
 function statCard(label, value, cls) {
@@ -328,6 +354,46 @@ function renderLeaderCoverage(depts) {
       : '<span class="badge warn">No Leader</span>';
     return `<tr><td>${d.department}<br><span style="color:#7a8781;font-size:11px;">${d.memberCount} members</span></td><td style="text-align:right;">${badge}</td></tr>`;
   }).join('');
+}
+
+/* ---------- Attendance & Follow-Up Analysis ---------- */
+let analysisData = null;
+function escHtml(v) {
+  return String(v === null || v === undefined ? '' : v).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+}
+function renderAnalysis(a) {
+  analysisData = a;
+  showAnalysisTab('weekly');
+}
+function showAnalysisTab(tab) {
+  document.querySelectorAll('.an-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  const body = document.getElementById('analysisBody');
+  if (!analysisData || analysisData.error) {
+    body.innerHTML = '<p style="color:#7a8781;font-size:13px;">Analysis is not available right now' +
+      (analysisData && analysisData.error ? ' (' + escHtml(analysisData.error) + ')' : '') + '.</p>';
+    return;
+  }
+  const sections = analysisData[tab] || [];
+  body.innerHTML = sections.map((sec, si) => {
+    const head = '<tr>' + sec.headers.map(h => '<th>' + escHtml(h) + '</th>').join('') + '</tr>';
+    const rows = sec.rows.map(r => '<tr>' + r.map(c => {
+      const t = String(c === null || c === undefined ? '' : c);
+      const cls = t === '\u2714' ? ' class="mark-p"' : t === '\u2718' ? ' class="mark-a"' : '';
+      return '<td' + cls + '>' + escHtml(t) + '</td>';
+    }).join('') + '</tr>').join('');
+    const search = sec.rows.length > 12
+      ? '<input class="an-search" placeholder="Search this table…" oninput="filterAnalysisTable(this,' + si + ')">' : '';
+    return '<div class="an-section"><h3>' + escHtml(sec.heading) + '</h3>' +
+      (sec.note ? '<div class="an-note">' + escHtml(sec.note) + '</div>' : '') + search +
+      '<div class="an-scroll"><table id="an-table-' + si + '"><thead>' + head + '</thead><tbody>' +
+      (rows || '<tr><td>Nothing to show for this period.</td></tr>') + '</tbody></table></div></div>';
+  }).join('');
+}
+function filterAnalysisTable(input, si) {
+  const q = input.value.trim().toLowerCase();
+  document.querySelectorAll('#an-table-' + si + ' tbody tr').forEach(tr => {
+    tr.style.display = !q || tr.textContent.toLowerCase().includes(q) ? '' : 'none';
+  });
 }
 </script>
 </body>
