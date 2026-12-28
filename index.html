@@ -101,6 +101,14 @@
   .an-scroll td.mark-p{background:rgba(47,122,79,0.15);color:var(--good);text-align:center;}
   .an-scroll td.mark-a{background:rgba(166,60,60,0.15);color:var(--bad);text-align:center;}
   .an-search{width:100%;max-width:320px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:13px;margin-bottom:8px;}
+  .snap-note{font-size:13px;color:#5d6b66;margin:0 0 10px;}
+  .snap-note b{color:var(--deep);}
+  .chips{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px;}
+  .chip{background:#fff;border:1px solid var(--line);border-radius:16px;padding:4px 12px;font-size:12px;color:var(--deep);}
+  .warn-box{display:none;background:#fff4dc;border:1px solid #ecd49b;color:#7a4b00;border-radius:10px;padding:10px 14px;margin:0 0 14px;font-size:13px;line-height:1.5;}
+  .warn-box ul{margin:4px 0 0 18px;padding:0;}
+  #renderErr{display:none;background:#fbe9e7;border:1px solid #e6b3ad;color:var(--bad);border-radius:10px;padding:10px 14px;margin:0 0 14px;font-size:13px;}
+  .sub a{color:var(--gold);}
   #dashboardContent{display:none;}
 </style>
 </head>
@@ -120,7 +128,7 @@
   <header>
     <div class="eyebrow">CAC Good Works Assembly</div>
     <h1>Attendance Dashboard</h1>
-    <div class="sub" id="lastUpdated">Loading…</div>
+    <div class="sub"><span id="lastUpdated">Loading…</span> · <a href="#" onclick="refreshNow();return false;">Refresh now</a> · <span style="opacity:.75;">updates automatically every 5 minutes</span></div>
   </header>
 
   <main>
@@ -128,17 +136,21 @@
     <div id="error"></div>
     <div id="content" style="display:none;">
 
+      <div id="renderErr"></div>
+      <div class="warn-box" id="warnBox"></div>
+      <div class="snap-note" id="snapNote"></div>
       <div class="stat-grid" id="statGrid"></div>
+      <div class="chips" id="serviceChips"></div>
 
       <div class="grid-2">
         <div class="panel">
           <h2>Weekly Attendance Trend</h2>
-          <div class="desc">Unique members checked in, last 8 weeks</div>
+          <div class="desc">Unique members checked in per week (Sunday–Saturday), last 8 weeks — the last point is this week so far</div>
           <canvas id="trendChart" height="200"></canvas>
         </div>
         <div class="panel">
           <h2>Leaderboard</h2>
-          <div class="desc">Longest current streaks</div>
+          <div class="desc">Longest current streaks — consecutive weeks attended</div>
           <table id="leaderboardTable"><tbody></tbody></table>
         </div>
       </div>
@@ -151,7 +163,7 @@
         </div>
         <div class="panel">
           <h2>Attendance Heat Map</h2>
-          <div class="desc">Check-ins by day, last 12 weeks</div>
+          <div class="desc">Check-ins by day (Sunday → Saturday), last 12 weeks</div>
           <div class="heatmap" id="heatMap"></div>
           <div class="heat-legend">
             <span>Less</span>
@@ -178,6 +190,12 @@
       </div>
 
       <div class="panel">
+        <h2>Absentee Follow-Up</h2>
+        <div class="desc">Live — recalculated from attendance every time the dashboard refreshes</div>
+        <div class="stat-grid" id="absGrid"></div>
+      </div>
+
+      <div class="panel">
         <h2>Attendance &amp; Follow-Up Analysis</h2>
         <div class="desc">Weekly absentees, meetings and follow-up results — weeks and meetings side by side</div>
         <div class="an-tabs">
@@ -197,7 +215,7 @@
    CONFIGURATION — set this to your deployed Apps Script Web App URL
    (the same /exec URL used for the QR check-in page and Telegram bot).
    ===================================================================== */
-const WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbwnYE4mGKBnW-nGDXV4VBKJsDW5qGZP-ceJF4JMtiCwCsZsWDilejBItk6HvgqMWOyl/exec';
+const WEB_APP_URL = 'PASTE_YOUR_APPS_SCRIPT_WEB_APP_URL_HERE';
 
 let accessKey = '';
 
@@ -222,11 +240,25 @@ async function fetchData() {
     }
 
     render(data);
+    if (!refreshTimer) {
+      // keep the dashboard current without anyone pressing anything
+      refreshTimer = setInterval(() => { if (!document.hidden) fetchData(); }, 300000);
+    }
   } catch (e) {
-    document.getElementById('loading').style.display = 'none';
-    document.getElementById('error').style.display = 'block';
-    document.getElementById('error').textContent = 'Could not reach the dashboard server. Check the Web App URL and your connection.';
+    if (document.getElementById('content').style.display === 'block') {
+      document.getElementById('lastUpdated').textContent = 'Could not refresh just now — showing the last data. Will retry automatically';
+    } else {
+      document.getElementById('loading').style.display = 'none';
+      document.getElementById('error').style.display = 'block';
+      document.getElementById('error').textContent = 'Could not reach the dashboard server. Check the Web App URL and your connection.';
+    }
   }
+}
+
+let refreshTimer = null;
+function refreshNow() {
+  document.getElementById('lastUpdated').textContent = 'Refreshing…';
+  fetchData();
 }
 
 function showKeyError() {
@@ -241,14 +273,38 @@ function render(data) {
   document.getElementById('lastUpdated').textContent =
     'Updated ' + new Date(data.generatedAt).toLocaleString();
 
-  renderStats(data.snapshot);
-  renderTrend(data.weeklyTrend);
-  renderLeaderboard(data.leaderboard);
-  renderDeptChart(data.departmentBreakdown);
-  renderHeatMap(data.heatMap);
-  renderUnits(data.unitsBreakdown);
-  renderLeaderCoverage(data.leaderCoverage);
-  renderAnalysis(data.analysis);
+  // Each section renders on its own: one failing section can never leave the others blank.
+  const err = document.getElementById('renderErr'); err.style.display = 'none'; err.innerHTML = '';
+  const safe = (name, fn) => { try { fn(); } catch (e) { console.error(name, e); err.style.display = 'block'; err.innerHTML += '<div>The “' + name + '” section could not be displayed.</div>'; } };
+  safe('Warnings', () => renderWarnings(data.warnings));
+  safe('Summary', () => renderStats(data.snapshot));
+  safe('Weekly trend', () => renderTrend(data.weeklyTrend));
+  safe('Leaderboard', () => renderLeaderboard(data.leaderboard));
+  safe('Departments', () => renderDeptChart(data.departmentBreakdown));
+  safe('Heat map', () => renderHeatMap(data.heatMap));
+  safe('Units', () => renderUnits(data.unitsBreakdown));
+  safe('Leader coverage', () => renderLeaderCoverage(data.leaderCoverage));
+  safe('Absentee follow-up', () => renderAbsentees(data.absenteeSummary));
+  safe('Analysis', () => renderAnalysis(data.analysis));
+}
+
+function renderWarnings(w) {
+  const box = document.getElementById('warnBox');
+  if (!w || !w.length) { box.style.display = 'none'; return; }
+  box.style.display = 'block';
+  box.innerHTML = '<b>Data notes</b><ul>' + w.map(x => '<li>' + escHtml(x) + '</li>').join('') + '</ul>';
+}
+
+function renderAbsentees(a) {
+  const grid = document.getElementById('absGrid');
+  if (!a) { grid.innerHTML = ''; return; }
+  grid.innerHTML =
+    statCard('Currently Absent', a.total, a.total ? 'bad' : 'good') +
+    statCard('Stage 1', a.stage1) + statCard('Stage 2', a.stage2) +
+    statCard('Stage 3', a.stage3) + statCard('Stage 4', a.stage4, a.stage4 ? 'bad' : '') +
+    statCard('Follow-Up Assigned', a.assigned, 'good') +
+    statCard('Not Yet Assigned', a.unassigned, a.unassigned ? 'warn' : 'good') +
+    statCard('Returned (last 4 weeks)', a.returnedLast4Weeks === null ? '—' : a.returnedLast4Weeks, 'good');
 }
 
 function statCard(label, value, cls) {
@@ -256,20 +312,25 @@ function statCard(label, value, cls) {
 }
 
 function renderStats(s) {
+  document.getElementById('snapNote').innerHTML = 'Showing: <b>' + escHtml(s.snapshotLabel || 'Today') + '</b>';
   const grid = document.getElementById('statGrid');
   grid.innerHTML =
-    statCard('Present Today', s.present, 'good') +
-    statCard('Absent Today', s.absent, 'bad') +
+    statCard('Present', s.present, 'good') +
+    statCard('Absent', s.absent, 'bad') +
     statCard('Late', s.late, 'warn') +
     statCard('On Time', s.onTime, 'good') +
     statCard('Attendance Rate', s.attendanceRate + '%') +
-    statCard('Visitors Today', s.visitors) +
-    statCard('First Timers Today', s.firstTimers) +
+    statCard('Active Members', s.totalMembers) +
+    statCard('Visitors', s.visitors) +
+    statCard('First Timers', s.firstTimers) +
     statCard('Workers Present', s.workersPresent + ' / ' + s.totalWorkers);
+  document.getElementById('serviceChips').innerHTML = (s.services || []).map(x =>
+    '<span class="chip">' + escHtml(x.name) + ': <b>' + x.count + '</b></span>').join('');
 }
 
 function renderTrend(weeks) {
-  new Chart(document.getElementById('trendChart'), {
+  if (window._trendChart) window._trendChart.destroy();
+  window._trendChart = new Chart(document.getElementById('trendChart'), {
     type: 'line',
     data: {
       labels: weeks.map(w => w.weekLabel),
@@ -295,16 +356,17 @@ function renderTrend(weeks) {
 function renderLeaderboard(list) {
   const tbody = document.querySelector('#leaderboardTable tbody');
   if (!list.length) {
-    tbody.innerHTML = '<tr><td>No attendance data yet.</td></tr>';
+    tbody.innerHTML = '<tr><td>No active streaks yet.</td></tr>';
     return;
   }
   tbody.innerHTML = list.map((m, i) =>
-    `<tr><td class="rank">${i+1}</td><td>${m.name}<br><span style="color:#7a8781;font-size:11px;">${m.department}</span></td><td style="text-align:right;">${m.streak} streak</td></tr>`
+    `<tr><td class="rank">${i+1}</td><td>${escHtml(m.name)}<br><span style="color:#7a8781;font-size:11px;">${escHtml(m.department)}</span></td><td style="text-align:right;">${m.streak} week${m.streak === 1 ? '' : 's'}</td></tr>`
   ).join('');
 }
 
 function renderDeptChart(depts) {
-  new Chart(document.getElementById('deptChart'), {
+  if (window._deptChart) window._deptChart.destroy();
+  window._deptChart = new Chart(document.getElementById('deptChart'), {
     type: 'bar',
     data: {
       labels: depts.map(d => d.department),
@@ -338,7 +400,7 @@ function renderUnits(units) {
     return;
   }
   tbody.innerHTML = units.map(u =>
-    `<tr><td>${u.unit}<br><span style="color:#7a8781;font-size:11px;">${u.department}</span></td><td style="text-align:right;font-weight:bold;">${u.memberCount}</td></tr>`
+    `<tr><td>${escHtml(u.unit)}<br><span style="color:#7a8781;font-size:11px;">${escHtml(u.department)}</span></td><td style="text-align:right;font-weight:bold;">${u.memberCount}</td></tr>`
   ).join('');
 }
 
@@ -352,7 +414,7 @@ function renderLeaderCoverage(depts) {
     const badge = d.hasLeader
       ? '<span class="badge ok">Covered</span>'
       : '<span class="badge warn">No Leader</span>';
-    return `<tr><td>${d.department}<br><span style="color:#7a8781;font-size:11px;">${d.memberCount} members</span></td><td style="text-align:right;">${badge}</td></tr>`;
+    return `<tr><td>${escHtml(d.department)}<br><span style="color:#7a8781;font-size:11px;">${d.memberCount} members</span></td><td style="text-align:right;">${badge}</td></tr>`;
   }).join('');
 }
 
