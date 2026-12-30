@@ -113,6 +113,18 @@
   .fu-bar{height:7px;background:#e8e5da;border-radius:5px;min-width:70px;overflow:hidden;}
   .fu-bar i{display:block;height:100%;background:var(--good);}
   .fu-feed{border:1px solid var(--line);border-radius:10px;max-height:380px;overflow-y:auto;}
+  .wa-btn{display:inline-block;background:#1fa855;color:#fff;text-decoration:none;border-radius:8px;padding:5px 10px;font-size:12px;font-weight:bold;white-space:nowrap;}
+  .wa-none{color:#9aa5a0;font-size:11.5px;}
+  .tm-name{background:none;border:none;font:inherit;color:var(--deep);cursor:pointer;text-align:left;padding:0;font-weight:bold;}
+  .tm-list td{background:#f8f6ee;font-size:12.5px;white-space:normal;}
+  .st{display:inline-block;border-radius:10px;padding:1px 8px;font-size:11px;font-weight:bold;margin-left:6px;}
+  .st.contacted{background:rgba(47,122,79,.15);color:var(--good);}
+  .st.pending{background:rgba(178,106,0,.15);color:var(--warn);}
+  .st.overdue{background:rgba(166,60,60,.15);color:var(--bad);}
+  .rs-row{display:flex;align-items:center;gap:8px;font-size:12.5px;margin:7px 0;}
+  .rs-row .lbl{flex:0 0 46%;color:#44524d;}
+  .rs-row .bar{flex:1;}
+  .rs-req{border:1px solid var(--line);border-radius:10px;padding:9px 11px;font-size:12.5px;margin-bottom:8px;line-height:1.45;}
   .fu-item{padding:10px 12px;border-bottom:1px solid var(--line);font-size:13px;line-height:1.45;}
   .fu-item:last-child{border-bottom:none;}
   .fu-item .t{color:#7a8781;font-size:11.5px;}
@@ -209,8 +221,26 @@
         <h2>Follow-Up Team Feedback</h2>
         <div class="desc">As team members tick “contacted” and write notes on their follow-up page <span class="fu-live off" id="fuDot"></span><span id="fuStamp">waiting for data…</span></div>
         <div class="stat-grid" id="fuGrid"></div>
-        <div class="fu-sub">Progress by team member</div>
-        <div class="an-scroll"><table id="fuTeam"><thead><tr><th>Team member</th><th>Assigned</th><th>Contacted</th><th>Still to contact</th><th>Progress</th><th>Last activity</th></tr></thead><tbody></tbody></table></div>
+
+        <div id="fuOverdueWrap" style="display:none;">
+          <div class="fu-sub" style="color:var(--bad);">⚠ Needs attention — nobody has reached these members yet</div>
+          <div class="an-scroll"><table id="fuOverdue"><thead><tr><th>Member</th><th>Assigned to</th><th>Days waiting</th><th>Weeks absent</th></tr></thead><tbody></tbody></table></div>
+        </div>
+
+        <div class="fu-sub">Progress by team member — tap a name to see their list; tap WhatsApp to message them</div>
+        <div class="an-scroll"><table id="fuTeam"><thead><tr><th>Team member</th><th>Assigned</th><th>Contacted</th><th>To contact</th><th>Overdue</th><th>Progress</th><th>Last activity</th><th>Message</th></tr></thead><tbody></tbody></table></div>
+
+        <div class="grid-2" style="margin-top:6px;">
+          <div>
+            <div class="fu-sub">Reasons for absence <span style="text-transform:none;letter-spacing:0;">(last 8 weeks)</span></div>
+            <div id="fuReasons"></div>
+          </div>
+          <div>
+            <div class="fu-sub">Reassignment requests awaiting you</div>
+            <div id="fuReassign"></div>
+          </div>
+        </div>
+
         <div class="fu-sub">Latest feedback</div>
         <div class="fu-feed" id="fuFeed"></div>
       </div>
@@ -235,7 +265,7 @@
    CONFIGURATION — set this to your deployed Apps Script Web App URL
    (the same /exec URL used for the QR check-in page and Telegram bot).
    ===================================================================== */
-const WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbwnYE4mGKBnW-nGDXV4VBKJsDW5qGZP-ceJF4JMtiCwCsZsWDilejBItk6HvgqMWOyl/exec';
+const WEB_APP_URL = 'PASTE_YOUR_APPS_SCRIPT_WEB_APP_URL_HERE';
 
 let accessKey = '';
 
@@ -335,12 +365,24 @@ function fuWhen(iso) {
   return d.toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 }
 
+function fuWa(r) {
+  if (!r.whatsapp) return '<span class="wa-none">add WhatsApp no.</span>';
+  return '<a class="wa-btn" target="_blank" rel="noopener" href="https://wa.me/' + r.whatsapp + '?text=' + encodeURIComponent(r.waMessage || '') + '">💬 WhatsApp</a>';
+}
+
+function fuToggle(i) {
+  const row = document.getElementById('fuTm' + i);
+  if (row) row.style.display = row.style.display === 'none' ? '' : 'none';
+}
+
 function renderFollowUpFeedback(f) {
   const grid = document.getElementById('fuGrid');
   const dot = document.getElementById('fuDot'), stamp = document.getElementById('fuStamp');
   const tbody = document.querySelector('#fuTeam tbody'), feed = document.getElementById('fuFeed');
+  const ovWrap = document.getElementById('fuOverdueWrap'), ovBody = document.querySelector('#fuOverdue tbody');
+  const reasonsEl = document.getElementById('fuReasons'), reassignEl = document.getElementById('fuReassign');
   if (!f || f.error) {
-    grid.innerHTML = ''; tbody.innerHTML = ''; feed.innerHTML = '';
+    grid.innerHTML = ''; tbody.innerHTML = ''; feed.innerHTML = ''; ovWrap.style.display = 'none'; reasonsEl.innerHTML = ''; reassignEl.innerHTML = '';
     dot.className = 'fu-live off';
     stamp.textContent = (f && f.error) ? f.error : 'not set up yet — run “Set Up Follow-Up Team Page” from the sheet menu';
     return;
@@ -353,14 +395,39 @@ function renderFollowUpFeedback(f) {
     statCard('Contacted (by at least one)', t.contactedAtLeastOne, 'good') +
     statCard('Contacted by Both', t.contactedByBoth, 'good') +
     statCard('Not Yet Contacted', t.notYetContacted, t.notYetContacted ? 'warn' : 'good') +
+    statCard('Overdue (' + (f.overdueDays || 3) + '+ days)', t.overdue || 0, t.overdue ? 'bad' : 'good') +
+    statCard('Reassignment Requests', t.pendingReassignments || 0, t.pendingReassignments ? 'warn' : '') +
     statCard('Contact Rate', t.contactRate + '%');
-  tbody.innerHTML = f.team.length ? f.team.map(r =>
-    `<tr><td>${escHtml(r.name)}</td><td>${r.assigned}</td><td style="color:var(--good);font-weight:bold;">${r.contacted}</td><td>${r.pending}</td>` +
-    `<td><div class="fu-bar"><i style="width:${r.rate}%"></i></div><span style="font-size:11px;color:#7a8781;">${r.rate}%</span></td><td style="white-space:nowrap;">${escHtml(fuWhen(r.lastActivity))}</td></tr>`
-  ).join('') : '<tr><td colspan="6">No follow-up team members yet.</td></tr>';
+
+  // overdue list
+  const ol = f.overdueList || [];
+  ovWrap.style.display = ol.length ? 'block' : 'none';
+  ovBody.innerHTML = ol.map(r => `<tr><td>${escHtml(r.member)}</td><td>${escHtml(r.assignedTo)}</td><td style="color:var(--bad);font-weight:bold;">${r.days}</td><td>${r.weeksAbsent || '—'}</td></tr>`).join('');
+
+  // team table (expandable rows + WhatsApp)
+  tbody.innerHTML = f.team.length ? f.team.map((r, i) => {
+    const list = (r.members || []).map(m => `<div>${escHtml(m.name)}<span class="st ${m.status}">${m.status === 'contacted' ? 'contacted' : m.status === 'overdue' ? 'overdue · ' + m.days + 'd' : 'to contact'}</span>${m.reason ? ' <span style="color:#7a8781;">· ' + escHtml(m.reason) + '</span>' : ''}</div>`).join('') || 'Nobody assigned.';
+    return `<tr><td><button class="tm-name" onclick="fuToggle(${i})">▸ ${escHtml(r.name)}</button></td><td>${r.assigned}</td><td style="color:var(--good);font-weight:bold;">${r.contacted}</td><td>${r.pending}</td>` +
+      `<td style="${r.overdue ? 'color:var(--bad);font-weight:bold;' : ''}">${r.overdue || 0}</td>` +
+      `<td><div class="fu-bar"><i style="width:${r.rate}%"></i></div><span style="font-size:11px;color:#7a8781;">${r.rate}%</span></td><td style="white-space:nowrap;">${escHtml(fuWhen(r.lastActivity))}</td><td>${fuWa(r)}</td></tr>` +
+      `<tr class="tm-list" id="fuTm${i}" style="display:none;"><td colspan="8">${list}</td></tr>`;
+  }).join('') : '<tr><td colspan="8">No follow-up team members yet.</td></tr>';
+
+  // reasons
+  reasonsEl.innerHTML = (f.reasons && f.reasons.length)
+    ? f.reasons.map(r => `<div class="rs-row"><span class="lbl">${escHtml(r.reason)}</span><div class="fu-bar bar"><i style="width:${r.pct}%"></i></div><b>${r.count}</b></div>`).join('') +
+      `<div style="font-size:11px;color:#7a8781;">${f.reasonsTotal} member(s) with a reason recorded</div>`
+    : '<div style="color:#7a8781;font-size:13px;">No reasons recorded yet. Team members pick a reason on each member’s card.</div>';
+
+  // reassignment requests
+  reassignEl.innerHTML = (f.reassignRequests && f.reassignRequests.length)
+    ? f.reassignRequests.map(r => `<div class="rs-req"><b>${escHtml(r.member)}</b> — requested by ${escHtml(r.by)} <span style="color:#7a8781;">· ${escHtml(fuWhen(r.requestedOn))}</span><div>“${escHtml(r.reason)}”</div></div>`).join('') +
+      '<div style="font-size:11.5px;color:#7a8781;">To act: set Status to Approve/Decline in the “Follow-Up Reassignment Requests” tab, then run “Process Reassignment Requests” from the sheet menu.</div>'
+    : '<div style="color:#7a8781;font-size:13px;">No pending requests.</div>';
+
   feed.innerHTML = f.recent.length ? f.recent.map(r =>
-    `<div class="fu-item"><b>${escHtml(r.member)}</b> — ${r.contacted ? '<span style="color:var(--good);">✔ contacted</span>' : '<span style="color:var(--warn);">note only</span>'}` +
-    `${r.method ? ' by ' + escHtml(r.method) : ''} <span class="t">· ${escHtml(r.by)} · ${escHtml(fuWhen(r.updated))}</span>` +
+    `<div class="fu-item"><b>${escHtml(r.member)}</b> — ${r.contacted ? '<span style="color:var(--good);">✔ contacted</span>' : '<span style="color:var(--warn);">update</span>'}` +
+    `${r.method ? ' by ' + escHtml(r.method) : ''}${r.reason ? ' · <i>' + escHtml(r.reason) + '</i>' : ''} <span class="t">· ${escHtml(r.by)} · ${escHtml(fuWhen(r.updated))}</span>` +
     `${r.note ? '<div class="n">“' + escHtml(r.note) + '”</div>' : ''}</div>`
   ).join('') : '<div class="fu-item" style="color:#7a8781;">No feedback yet. It will appear here as soon as a team member saves an update.</div>';
 }
