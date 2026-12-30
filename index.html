@@ -107,6 +107,16 @@
   .chip{background:#fff;border:1px solid var(--line);border-radius:16px;padding:4px 12px;font-size:12px;color:var(--deep);}
   .warn-box{display:none;background:#fff4dc;border:1px solid #ecd49b;color:#7a4b00;border-radius:10px;padding:10px 14px;margin:0 0 14px;font-size:13px;line-height:1.5;}
   .warn-box ul{margin:4px 0 0 18px;padding:0;}
+  .fu-sub{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:#6b7a75;margin:18px 0 8px;}
+  .fu-live{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--good);margin:0 5px 0 8px;vertical-align:middle;}
+  .fu-live.off{background:#c4c9c6;}
+  .fu-bar{height:7px;background:#e8e5da;border-radius:5px;min-width:70px;overflow:hidden;}
+  .fu-bar i{display:block;height:100%;background:var(--good);}
+  .fu-feed{border:1px solid var(--line);border-radius:10px;max-height:380px;overflow-y:auto;}
+  .fu-item{padding:10px 12px;border-bottom:1px solid var(--line);font-size:13px;line-height:1.45;}
+  .fu-item:last-child{border-bottom:none;}
+  .fu-item .t{color:#7a8781;font-size:11.5px;}
+  .fu-item .n{color:#44524d;margin-top:2px;}
   #renderErr{display:none;background:#fbe9e7;border:1px solid #e6b3ad;color:var(--bad);border-radius:10px;padding:10px 14px;margin:0 0 14px;font-size:13px;}
   .sub a{color:var(--gold);}
   #dashboardContent{display:none;}
@@ -195,6 +205,16 @@
         <div class="stat-grid" id="absGrid"></div>
       </div>
 
+      <div class="panel" id="fuPanel">
+        <h2>Follow-Up Team Feedback</h2>
+        <div class="desc">As team members tick “contacted” and write notes on their follow-up page <span class="fu-live off" id="fuDot"></span><span id="fuStamp">waiting for data…</span></div>
+        <div class="stat-grid" id="fuGrid"></div>
+        <div class="fu-sub">Progress by team member</div>
+        <div class="an-scroll"><table id="fuTeam"><thead><tr><th>Team member</th><th>Assigned</th><th>Contacted</th><th>Still to contact</th><th>Progress</th><th>Last activity</th></tr></thead><tbody></tbody></table></div>
+        <div class="fu-sub">Latest feedback</div>
+        <div class="fu-feed" id="fuFeed"></div>
+      </div>
+
       <div class="panel">
         <h2>Attendance &amp; Follow-Up Analysis</h2>
         <div class="desc">Weekly absentees, meetings and follow-up results — weeks and meetings side by side</div>
@@ -215,7 +235,7 @@
    CONFIGURATION — set this to your deployed Apps Script Web App URL
    (the same /exec URL used for the QR check-in page and Telegram bot).
    ===================================================================== */
-const WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbwnYE4mGKBnW-nGDXV4VBKJsDW5qGZP-ceJF4JMtiCwCsZsWDilejBItk6HvgqMWOyl/exec';
+const WEB_APP_URL = 'PASTE_YOUR_APPS_SCRIPT_WEB_APP_URL_HERE';
 
 let accessKey = '';
 
@@ -244,6 +264,7 @@ async function fetchData() {
       // keep the dashboard current without anyone pressing anything
       refreshTimer = setInterval(() => { if (!document.hidden) fetchData(); }, 300000);
     }
+    if (!fuTimer) fuTimer = setInterval(() => { if (!document.hidden) fetchFollowUpFeedback(); }, 60000);
   } catch (e) {
     if (document.getElementById('content').style.display === 'block') {
       document.getElementById('lastUpdated').textContent = 'Could not refresh just now — showing the last data. Will retry automatically';
@@ -286,6 +307,7 @@ function render(data) {
   safe('Leader coverage', () => renderLeaderCoverage(data.leaderCoverage));
   safe('Absentee follow-up', () => renderAbsentees(data.absenteeSummary));
   safe('Analysis', () => renderAnalysis(data.analysis));
+  safe('Follow-up feedback', () => renderFollowUpFeedback(data.followUpFeedback));
 }
 
 function renderWarnings(w) {
@@ -306,6 +328,53 @@ function renderAbsentees(a) {
     statCard('Not Yet Assigned', a.unassigned, a.unassigned ? 'warn' : 'good') +
     statCard('Returned (last 4 weeks)', a.returnedLast4Weeks === null ? '—' : a.returnedLast4Weeks, 'good');
 }
+
+function fuWhen(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso); if (isNaN(d)) return '—';
+  return d.toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+}
+
+function renderFollowUpFeedback(f) {
+  const grid = document.getElementById('fuGrid');
+  const dot = document.getElementById('fuDot'), stamp = document.getElementById('fuStamp');
+  const tbody = document.querySelector('#fuTeam tbody'), feed = document.getElementById('fuFeed');
+  if (!f || f.error) {
+    grid.innerHTML = ''; tbody.innerHTML = ''; feed.innerHTML = '';
+    dot.className = 'fu-live off';
+    stamp.textContent = (f && f.error) ? f.error : 'not set up yet — run “Set Up Follow-Up Team Page” from the sheet menu';
+    return;
+  }
+  const t = f.totals;
+  dot.className = 'fu-live';
+  stamp.textContent = 'live · checked ' + new Date(f.generatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  grid.innerHTML =
+    statCard('Absentees With Follow-Up', t.absentees) +
+    statCard('Contacted (by at least one)', t.contactedAtLeastOne, 'good') +
+    statCard('Contacted by Both', t.contactedByBoth, 'good') +
+    statCard('Not Yet Contacted', t.notYetContacted, t.notYetContacted ? 'warn' : 'good') +
+    statCard('Contact Rate', t.contactRate + '%');
+  tbody.innerHTML = f.team.length ? f.team.map(r =>
+    `<tr><td>${escHtml(r.name)}</td><td>${r.assigned}</td><td style="color:var(--good);font-weight:bold;">${r.contacted}</td><td>${r.pending}</td>` +
+    `<td><div class="fu-bar"><i style="width:${r.rate}%"></i></div><span style="font-size:11px;color:#7a8781;">${r.rate}%</span></td><td style="white-space:nowrap;">${escHtml(fuWhen(r.lastActivity))}</td></tr>`
+  ).join('') : '<tr><td colspan="6">No follow-up team members yet.</td></tr>';
+  feed.innerHTML = f.recent.length ? f.recent.map(r =>
+    `<div class="fu-item"><b>${escHtml(r.member)}</b> — ${r.contacted ? '<span style="color:var(--good);">✔ contacted</span>' : '<span style="color:var(--warn);">note only</span>'}` +
+    `${r.method ? ' by ' + escHtml(r.method) : ''} <span class="t">· ${escHtml(r.by)} · ${escHtml(fuWhen(r.updated))}</span>` +
+    `${r.note ? '<div class="n">“' + escHtml(r.note) + '”</div>' : ''}</div>`
+  ).join('') : '<div class="fu-item" style="color:#7a8781;">No feedback yet. It will appear here as soon as a team member saves an update.</div>';
+}
+
+// Light, fast refresh of just the feedback panel (every minute) so admins see ticks and notes almost as they happen.
+async function fetchFollowUpFeedback() {
+  try {
+    const res = await fetch(`${WEB_APP_URL}?type=followupfeedback&key=${encodeURIComponent(accessKey)}`);
+    renderFollowUpFeedback(await res.json());
+  } catch (e) {
+    const dot = document.getElementById('fuDot'); if (dot) dot.className = 'fu-live off';
+  }
+}
+let fuTimer = null;
 
 function statCard(label, value, cls) {
   return `<div class="stat-card"><div class="label">${label}</div><div class="value ${cls||''}">${value}</div></div>`;
